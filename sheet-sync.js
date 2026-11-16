@@ -110,19 +110,33 @@
     const session = {token: auth.token, expiresAt: auth.expiresAt, id: file.id, name: file.name || 'Google Sheet'};
     const metadata = await request(session, '?fields=sheets(properties(title,sheetId))');
     const tabs = metadata.sheets || [];
-    const tab = tabs.find(sheet => sheet.properties?.title === '工作表1') || tabs[0];
-    if (!tab?.properties?.title) throw new Error('找不到試算表分頁。');
-    session.tab = tab.properties.title;
-    session.snapshot = await readRows(session);
-    return session;
+    session.tabs = tabs.map(sheet => sheet.properties?.title).filter(Boolean);
+    session.unitTabs = session.tabs.filter(title => /^第.+單元$/.test(title));
+    const tab = session.unitTabs.length ? '__all__' : (session.tabs.includes('工作表1') ? '工作表1' : session.tabs[0]);
+    if (!tab) throw new Error('找不到試算表分頁。');
+    return selectTab(session, tab);
+  }
+
+  async function selectTab(session, tab) {
+    if (tab !== '__all__' && !session.tabs.includes(tab)) throw new Error('找不到這個單元，請重新連線。');
+    if (tab === '__all__' && !session.unitTabs.length) throw new Error('目前沒有單元分頁。');
+    const next = {...session, tab};
+    if (tab === '__all__') {
+      const lists = await Promise.all(session.unitTabs.map(title => readRows({...session, tab:title})));
+      const seen = new Set();
+      next.snapshot = lists.flat().filter(row => { const key = row[0].trim().normalize('NFC'); if (seen.has(key)) return false; seen.add(key); return true; });
+    } else next.snapshot = await readRows(next);
+    return next;
   }
 
   async function refresh(session) {
-    session.snapshot = await readRows(session);
-    return session.snapshot.map(row => [...row]);
+    const next = await selectTab(session, session.tab);
+    session.snapshot = next.snapshot;
+    return next.snapshot.map(row => [...row]);
   }
 
   async function save(session, words) {
+    if (session.tab === '__all__') throw new Error('請先選擇單一單元，再編輯或匯入單字。');
     const current = await readRows(session);
     if (JSON.stringify(current) !== JSON.stringify(session.snapshot)) {
       throw new Error('試算表已在其他地方更新。為避免覆蓋，請先重新讀取 Sheet，再重新編輯。');
@@ -153,7 +167,7 @@
     if (session?.token && root.google?.accounts?.oauth2) root.google.accounts.oauth2.revoke(session.token, () => {});
   }
 
-  const api = {loadLibraries, authorize, chooseFile, open, refresh, save, revoke, parseRows};
+  const api = {loadLibraries, authorize, chooseFile, open, selectTab, refresh, save, revoke, parseRows};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.KoreanSheets = api;
 })(typeof window === 'undefined' ? globalThis : window);

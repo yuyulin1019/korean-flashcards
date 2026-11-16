@@ -18,7 +18,7 @@
   <main class="page">
     <header class="top"><div class="brand"><div class="logo">ㄱ</div><div>韓文手寫字卡<small>KOREAN FLASHCARDS</small></div></div><div class="top-actions"><button class="quiet" id="sheetSettings">連線 Google Sheet</button><button class="quiet" id="editWords">單字管理</button></div></header>
     <section class="heading"><div><div class="eyebrow">今天的複習</div><h1>韓文手寫練習</h1></div><div class="progress-wrap"><div class="progress-label"><span>本輪進度</span><b id="count" aria-live="polite">1 / 1</b></div><div class="progress-track" role="progressbar" aria-label="複習進度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="progress-fill" id="progressFill"></div></div></div></section>
-    <p class="source-status" id="sourceStatus" role="status">單字來源：這個瀏覽器</p>
+    <p class="source-status" id="sourceStatus" role="status">單字來源：這個瀏覽器</p><div id="unitChooser" hidden style="margin:0 0 12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><label for="unitSelect"><strong>練習單元</strong></label><select id="unitSelect" style="min-height:44px;padding:8px 12px;border:1px solid #dfe1ed;border-radius:11px;background:white;color:inherit;font:inherit"></select><span id="unitMessage" role="status" style="font-size:12px;color:#707187">切換單元會重新開始這一輪。</span></div>
     <section class="card" id="card">
       <div class="card-top"><span class="tag" id="roundLabel">手寫字卡</span><span class="review-count" id="retryCount" aria-live="polite">待重練：0</span></div>
       <div id="practice">
@@ -83,6 +83,7 @@
     $('listenMode').onclick=()=>{practiceMode='listen';updatePracticeMode()};$('chineseMode').onclick=()=>{practiceMode='chinese';updatePracticeMode()};$('playClue').onclick=speakCurrentWord;$('speakWord').onclick=speakCurrentWord;$('retryWord').onclick=()=>completeCard(true);$('next').onclick=()=>completeCard(false);$('retryRound').onclick=()=>{if(!retryWords.size)return;order=Array.from(retryWords).sort(()=>Math.random()-.5);retryWords.clear();retryRoundActive=true;pos=0;showCard()};$('restart').onclick=shuffle;
     function setWordError(message){$('wordError').hidden=!message;$('wordError').textContent=message||''}
     function showWordEditor(){
+      if(sheetSession?.tab==='__all__'){toast('請先選擇單一單元，再管理單字');return}
       editorSession=sheetSession;
       editorSnapshot=sheetSession?JSON.stringify(sheetSession.snapshot):null;
       editorInitial=words.map(w=>w.join(', ')).join('\n');
@@ -122,7 +123,24 @@
       finally{$('saveWords').disabled=false}
     };
     const configKey='korean-sheet-config';
+    function showUnitChooser(){
+      const chooser=$('unitChooser'), select=$('unitSelect');
+      chooser.hidden=!sheetSession||!sheetSession.unitTabs.length;
+      select.replaceChildren();
+      if(chooser.hidden)return;
+      const options=[['__all__','全部單元'],...sheetSession.unitTabs.map(tab=>[tab,tab])];
+      for(const [value,label] of options){const option=document.createElement('option');option.value=value;option.textContent=label;select.appendChild(option)}
+      select.value=sheetSession.tab;
+    }
+    $('unitSelect').onchange=async()=>{
+      if(!sheetSession)return;
+      const old=sheetSession, select=$('unitSelect');select.disabled=true;$('editWords').disabled=true;$('unitMessage').textContent='正在載入單元…';
+      try {const next=await KoreanSheets.selectTab(old,select.value);if(sheetSession!==old)return;sheetSession=next;words=next.snapshot.map(row=>[...row]);if('speechSynthesis'in window)speechSynthesis.cancel();shuffle();showSheetState();$('unitMessage').textContent='切換單元會重新開始這一輪。'}
+      catch(error){select.value=old.tab;$('unitMessage').textContent=error.message||'載入失敗，請重新連線。'}
+      finally{select.disabled=false;$('editWords').disabled=false}
+    };
     function showSheetState(){
+      showUnitChooser();
       $('sourceStatus').textContent=sheetSession?`單字來源：Google Sheet「${sheetSession.name}」`:linkDeck?'單字來源：私人練習連結':linkImport.present?'無法讀取私人連結，請重新開啟完整連結。':'單字來源：這個瀏覽器';
       $('refreshSheet').hidden=!sheetSession;
       $('disconnectSheet').hidden=!sheetSession;
@@ -172,6 +190,7 @@
     };
     $('copyLocalWords').onclick=async()=>{
       if(!sheetSession)return;
+      if(sheetSession.tab==='__all__'){sheetError('請先選擇單一單元，再匯入本機單字。');return}
       $('copyLocalWords').disabled=true;
       try{
         const seen=new Set(words.map(row=>JSON.stringify(row)));
