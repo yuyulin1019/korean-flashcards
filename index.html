@@ -42,19 +42,22 @@
     const initial=[['학교','學校'],['친구','朋友'],['가족','家人'],['음식','食物'],['사랑','愛'],['시간','時間'],['오늘','今天'],['공부','學習'],['한국어','韓文'],['선생님','老師'],['책','書'],['물','水']];
     function readStudyLink(){
       const hash=String(location.hash||'');
-      if(!hash.startsWith('#deck='))return {present:false,deck:null};
+      const isUnits=hash.startsWith('#units='), isDeck=hash.startsWith('#deck=');
+      if(!isUnits&&!isDeck)return {present:false,deck:null,units:null};
       try{
-        const encoded=hash.slice(6);
-        if(!encoded||encoded.length>50000||!/^[A-Za-z0-9_-]+$/.test(encoded))throw new Error('invalid link');
+        const encoded=hash.slice(isUnits?7:6);
+        if(!encoded||encoded.length>100000||!/^[A-Za-z0-9_-]+$/.test(encoded))throw new Error('invalid link');
         const base64=encoded.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(encoded.length/4)*4,'=');
         const bytes=Uint8Array.from(atob(base64),character=>character.charCodeAt(0));
-        const deck=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
-        if(!Array.isArray(deck)||!deck.length||deck.length>2000||deck.some(row=>!Array.isArray(row)||row.length!==2||row.some(value=>typeof value!=='string'||!value.trim()||value.length>300)))throw new Error('invalid deck');
-        return {present:true,deck}
-      }catch{return {present:true,deck:null}}
+        const data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+        const validDeck=deck=>Array.isArray(deck)&&deck.length>0&&deck.length<=2000&&deck.every(row=>Array.isArray(row)&&row.length===2&&row.every(value=>typeof value==='string'&&value.trim()&&value.length<=300));
+        if(isDeck){if(!validDeck(data))throw new Error('invalid deck');return {present:true,deck:data,units:null}}
+        if(!Array.isArray(data)||!data.length||data.length>50||data.some(unit=>!Array.isArray(unit)||unit.length!==2||typeof unit[0]!=='string'||!unit[0].trim()||unit[0].length>80||!validDeck(unit[1]))||new Set(data.map(unit=>unit[0])).size!==data.length)throw new Error('invalid units');
+        return {present:true,deck:data[data.length-1][1],units:data};
+      }catch{return {present:true,deck:null,units:null}}
     }
     const linkImport=readStudyLink();
-    const $=id=>document.getElementById(id);let linkDeck=linkImport.deck,sheetSession=null,editorSession=null,editorSnapshot=null,editorInitial='',words=linkImport.present?(linkDeck?linkDeck.map(row=>[...row]):[]):load(),order=[],pos=0,drawn=false,retryRoundActive=false,practiceMode='listen';const retryWords=new Set();
+    const $=id=>document.getElementById(id);let linkUnits=linkImport.units,linkUnitIndex=linkUnits?linkUnits.length-1:0,linkDeck=linkImport.deck,sheetSession=null,editorSession=null,editorSnapshot=null,editorInitial='',words=linkImport.present?(linkDeck?linkDeck.map(row=>[...row]):[]):load(),order=[],pos=0,drawn=false,retryRoundActive=false,practiceMode='listen';const retryWords=new Set();
     function localWords(){try{const v=JSON.parse(localStorage.getItem('korean-words'));if(Array.isArray(v))return v.filter(x=>Array.isArray(x)&&x.length>1&&x[0]&&x[1]).map(x=>[String(x[0]),String(x[1])])}catch{}return []}
     function load(){const saved=localWords();return saved.length?saved:initial.map(x=>[...x])}
     const reviewStateKey='korean-review-state';
@@ -83,6 +86,7 @@
     $('listenMode').onclick=()=>{practiceMode='listen';updatePracticeMode()};$('chineseMode').onclick=()=>{practiceMode='chinese';updatePracticeMode()};$('playClue').onclick=speakCurrentWord;$('speakWord').onclick=speakCurrentWord;$('retryWord').onclick=()=>completeCard(true);$('next').onclick=()=>completeCard(false);$('retryRound').onclick=()=>{if(!retryWords.size)return;order=Array.from(retryWords).sort(()=>Math.random()-.5);retryWords.clear();retryRoundActive=true;pos=0;showCard()};$('restart').onclick=shuffle;
     function setWordError(message){$('wordError').hidden=!message;$('wordError').textContent=message||''}
     function showWordEditor(){
+      if(!sheetSession&&linkUnits){toast('私人單元連結僅供練習，請連線 Sheet 後編輯');return}
       if(sheetSession?.tab==='__all__'){toast('請先選擇單一單元，再管理單字');return}
       editorSession=sheetSession;
       editorSnapshot=sheetSession?JSON.stringify(sheetSession.snapshot):null;
@@ -125,14 +129,15 @@
     const configKey='korean-sheet-config';
     function showUnitChooser(){
       const chooser=$('unitChooser'), select=$('unitSelect');
-      chooser.hidden=!sheetSession||!sheetSession.unitTabs.length;
+      chooser.hidden=sheetSession?!sheetSession.unitTabs.length:!linkUnits;
       select.replaceChildren();
       if(chooser.hidden)return;
-      const options=[['__all__','全部單元'],...sheetSession.unitTabs.map(tab=>[tab,tab])];
+      const options=sheetSession?[['__all__','全部單元'],...sheetSession.unitTabs.map(tab=>[tab,tab])]:linkUnits.map((unit,index)=>[String(index),unit[0]]);
       for(const [value,label] of options){const option=document.createElement('option');option.value=value;option.textContent=label;select.appendChild(option)}
-      select.value=sheetSession.tab;
+      select.value=sheetSession?sheetSession.tab:String(linkUnitIndex);
     }
     $('unitSelect').onchange=async()=>{
+      if(!sheetSession&&linkUnits){const i=Number($('unitSelect').value);if(!Number.isInteger(i)||!linkUnits[i])return;linkUnitIndex=i;linkDeck=linkUnits[i][1].map(row=>[...row]);words=linkDeck.map(row=>[...row]);if('speechSynthesis'in window)speechSynthesis.cancel();shuffle();showSheetState();return}
       if(!sheetSession)return;
       const old=sheetSession, select=$('unitSelect');select.disabled=true;$('editWords').disabled=true;$('unitMessage').textContent='正在載入單元…';
       try {const next=await KoreanSheets.selectTab(old,select.value);if(sheetSession!==old)return;sheetSession=next;words=next.snapshot.map(row=>[...row]);if('speechSynthesis'in window)speechSynthesis.cancel();shuffle();showSheetState();$('unitMessage').textContent='切換單元會重新開始這一輪。'}
