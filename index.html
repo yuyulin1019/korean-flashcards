@@ -38,6 +38,7 @@
   <dialog id="importDialog"><div class="modal"><div class="modal-head"><h2>從筆記 PDF 匯入</h2><button class="x" id="closeImport" aria-label="關閉">×</button></div><p>選擇筆記 PDF，系統會逐頁辨識；也可以選擇照片。辨識結果可能有誤，加入字卡前請先校對。</p><label class="file-pick">選擇 PDF 或照片<input id="noteFile" type="file" accept="application/pdf,.pdf,image/*"></label><img id="notePreview" class="import-preview" alt="筆記預覽"><p id="pdfSummary" class="import-help" hidden></p><div class="progress-line"><i id="ocrProgress"></i></div><p id="ocrStatus" class="import-help" aria-live="polite">首次使用會下載 PDF 顯示與 OCR 程式、韓文和繁體中文辨識資料。</p><button class="btn" id="runOcr" disabled>開始辨識</button><p class="import-help">辨識後請校對，整理成每行「韓文, 中文」再加入字卡。</p><textarea id="importResult" class="import-result" placeholder="辨識文字會出現在這裡，可直接修正"></textarea><p class="form-error" id="importError" role="alert" hidden></p><div class="modal-bottom"><small id="importCount">尚未匯入</small><button class="btn primary" id="addImported" disabled>加入字卡</button></div></div></dialog>
   <div class="toast" id="toast">已儲存</div>
   <script src="sheet-sync.js"></script>
+  <script src="practice-units.js"></script>
   <script>
     const initial=[['학교','學校'],['친구','朋友'],['가족','家人'],['음식','食物'],['사랑','愛'],['시간','時間'],['오늘','今天'],['공부','學習'],['한국어','韓文'],['선생님','老師'],['책','書'],['물','水']];
     function readStudyLink(){
@@ -57,7 +58,7 @@
       }catch{return {present:true,deck:null,units:null}}
     }
     const linkImport=readStudyLink();
-    const $=id=>document.getElementById(id);let linkUnits=linkImport.units,linkUnitIndex=linkUnits?linkUnits.length-1:0,linkDeck=linkImport.deck,sheetSession=null,editorSession=null,editorSnapshot=null,editorInitial='',words=linkImport.present?(linkDeck?linkDeck.map(row=>[...row]):[]):load(),order=[],pos=0,drawn=false,retryRoundActive=false,practiceMode=linkUnits&&linkUnits[linkUnitIndex][0]==='期末考試'?'chinese':'listen';const retryWords=new Set();
+    const $=id=>document.getElementById(id);let linkUnits=linkImport.present?linkImport.units:window.KOREAN_PRACTICE_UNITS,linkUnitIndex=linkUnits?linkUnits.length-1:0,linkDeck=linkImport.present?linkImport.deck:linkUnits?.[linkUnitIndex][1],sheetSession=null,editorSession=null,editorSnapshot=null,editorInitial='',words=linkImport.present?(linkDeck?linkDeck.map(row=>[...row]):[]):linkDeck?linkDeck.map(row=>[...row]):load(),order=[],pos=0,drawn=false,retryRoundActive=false,practiceMode=linkUnits&&linkUnits[linkUnitIndex][0]==='期末考試'?'chinese':'listen';const retryWords=new Set();
     function localWords(){try{const v=JSON.parse(localStorage.getItem('korean-words'));if(Array.isArray(v))return v.filter(x=>Array.isArray(x)&&x.length>1&&x[0]&&x[1]).map(x=>[String(x[0]),String(x[1])])}catch{}return []}
     function load(){const saved=localWords();return saved.length?saved:initial.map(x=>[...x])}
     const reviewStateKey='korean-review-state';
@@ -146,7 +147,7 @@
     };
     function showSheetState(){
       showUnitChooser();
-      $('sourceStatus').textContent=sheetSession?`單字來源：Google Sheet「${sheetSession.name}」`:linkDeck?'單字來源：私人練習連結':linkImport.present?'無法讀取私人連結，請重新開啟完整連結。':'單字來源：這個瀏覽器';
+      $('sourceStatus').textContent=sheetSession?`單字來源：Google Sheet「${sheetSession.name}」`:linkDeck?(linkImport.present?'單字來源：私人練習連結':'單字來源：網站內建單字'):linkImport.present?'無法讀取私人連結，請重新開啟完整連結。':'單字來源：這個瀏覽器';
       $('refreshSheet').hidden=!sheetSession;
       $('disconnectSheet').hidden=!sheetSession;
       $('copyLocalWords').hidden=!sheetSession||!localWords().length;
@@ -209,7 +210,7 @@
     $('disconnectSheet').onclick=()=>{
       if(sheetSession)KoreanSheets.revoke(sheetSession);
       sheetSession=null;words=linkDeck?linkDeck.map(row=>[...row]):linkImport.present?[]:load();showSheetState();shuffle();
-      sheetError(linkDeck?'已結束連線，現在使用私人練習連結的單字。':'已結束連線，現在使用這個瀏覽器儲存的單字。')
+      sheetError(linkDeck?(linkImport.present?'已結束連線，現在使用私人練習連結的單字。':'已結束連線，現在使用網站內建單字。'):'已結束連線，現在使用這個瀏覽器儲存的單字。')
     };
     showSheetState();
     let noteFile=null,notePreviewUrl=null,ocrWorker=null,pdfjsPromise=null,currentOcrPage=1,totalOcrPages=1;
